@@ -1,0 +1,83 @@
+/* Playwright integration: run with local playwright and a Chromium install. */
+'use strict';
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {chromium}=require('playwright');
+const server=spawn('python',['-u','-m','http.server','0','--bind','127.0.0.1','--directory','public'],{stdio:['ignore','pipe','ignore']});
+async function run(){
+ const [out]=await once(server.stdout,'data');
+ const port=String(out).match(/port (\d+)/)?.[1];assert(port);
+ const browser=await chromium.launch({args:['--no-sandbox'],executablePath:process.env.CHROMIUM_PATH||undefined});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+port+'/?__arena_qa=1',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>!!window.LudusBridge&&!!window.ArenaCoop);
+  // Control time only from this fixture; all stepping and DOM still run in the real game.
+  await page.evaluate(()=>{
+   const core=ArenaCoopCore,create=core.create,step=core.step;
+   core.create=(...args)=>(window.testMatch=create(...args));
+   core.step=s=>s;
+   window.advanceMatch=(ticks)=>{for(let i=0;i<ticks;i++)step(window.testMatch,.05);};
+   const roster=LudusBridge.state().roster;
+   while(roster.length<5)roster.push(LudusRoster.create(['murmillo','retiarius','thraex'][roster.length%3],1));
+   LudusBridge.fight();
+  });
+  await page.locator('[data-battle-mode="5v5"]').click();
+  for(let i=0;i<5;i++){
+   const card=page.locator('[data-candidate="'+i+'"]');
+   if(await card.getAttribute('aria-pressed')!=='true')await card.click();
+  }
+  await page.locator('#lcDeploy').click();
+  await page.waitForSelector('.arena-coop .coop-thumb');
+  assert.equal(await page.locator('.coop-scoreboard .coop-thumb').count(),10);
+  const a=page.locator('[data-unit="ally0"]'),b=page.locator('[data-unit="ally1"]');
+  const roles=()=>page.locator('[data-chain-cue]').evaluateAll(cards=>cards.map(c=>[c.dataset.unit,c.dataset.chainCue]));
+  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  // Natural parry schedules a link, but a target out of reach cannot show a cue.
+  await page.evaluate(()=>{
+   const s=testMatch,[lead,follow]=s.units,target=s.units[5];
+   for(const u of s.units){u.cooldown=90;u.dashReady=90;u.speed=0;u.linkReady=90;}
+   lead.x=500;lead.y=450;follow.x=320;follow.y=450;target.x=610;target.y=450;
+   s.random=()=>0.1;lead.parry=.5;lead.evadeReady=90;lead.dodgeChance=0;follow.linkReady=0;
+   target.attack={target:lead.id,special:false,remaining:0,total:.4};
+   advanceMatch(1);
+  });
+  await settle();
+  assert(await page.evaluate(()=>testMatch.links.some(l=>l.actor==='ally1'&&l.initiator==='ally0')));
+  assert.deepEqual(await roles(),[]);
+  await page.evaluate(()=>advanceMatch(8));await settle();
+  assert.deepEqual(await roles(),[],'not yet in reach');
+  await page.evaluate(()=>{testMatch.units[1].x=790;advanceMatch(1);});
+  await page.waitForFunction(()=>document.querySelector('[data-unit="ally0"]').dataset.chainCue==='lead');
+  assert.deepEqual(await roles(),[['ally0','lead']]);
+  assert((await a.evaluate(el=>getComputedStyle(el,'::after').boxShadow)).includes('inset'));
+  assert.equal(await a.getAttribute('aria-pressed'),'false');
+  assert.equal(await b.getAttribute('aria-pressed'),'false');
+  assert(await page.evaluate(()=>testMatch.events.some(e=>e.type==='assist'&&e.damage>0&&e.source==='ally1'&&e.initiator==='ally0')));
+  await page.evaluate(()=>advanceMatch(6));
+  await page.waitForFunction(()=>document.querySelector('[data-unit="ally1"]').dataset.chainCue==='finish');
+  assert.deepEqual(await roles(),[['ally1','finish']]);
+  assert(await page.evaluate(()=>document.querySelector('.arena-coop').scrollWidth<=innerWidth));
+  await page.evaluate(()=>advanceMatch(8));await settle();
+  assert.deepEqual(await roles(),[],'cue expires');
+  await page.evaluate(()=>{
+   const s=testMatch,[lead,follow]=s.units,[enemy,other]=s.units.slice(5);
+   enemy.x=lead.x+185;enemy.y=lead.y;other.x=lead.x-100;other.y=lead.y;
+   follow.x=enemy.x+115;follow.y=enemy.y;
+   // Unattributed rally hit and an enemy link still hit; neither marks ally portraits.
+   s.links.push({actor:follow.id,target:enemy.id,due:s.time,expires:s.time+1,kind:'총공세'});
+   s.links.push({initiator:enemy.id,actor:other.id,target:lead.id,due:s.time,expires:s.time+1,kind:'enemy fixture'});
+   advanceMatch(1);
+  });
+  await settle();
+  const finalHits=await page.evaluate(()=>testMatch.events.filter(e=>e.type==='assist'&&e.time===testMatch.time));
+  assert(finalHits.some(e=>e.source==='ally1'&&!e.initiator),'rally fixture landed');
+  assert(finalHits.some(e=>e.source==='enemy1'&&!e.initiator),'enemy fixture landed');
+  assert.deepEqual(await roles(),[]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: mobile entrypoint, real parry/assist, ordered ally-only cue, no early or expired highlight, and no rally/enemy false positive');
+ }finally{await browser.close();}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.kill());

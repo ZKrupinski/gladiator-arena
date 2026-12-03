@@ -69,3 +69,15 @@
  .coop-footer{padding:3px 8px}.coop-help{display:none}
 }
 @media(prefers-reduced-motion:reduce){.arena-coop .coop-unit{transition:none}}
+
+/* A landed allied follow-up lights only the existing portraits, not the arena.
+   A gold inset leaves the blue command/focus outline and touch target intact. */
+.arena-coop .coop-allies .coop-unit[data-chain-cue]{position:relative}
+.arena-coop .coop-allies .coop-unit[data-chain-cue]::after{
+ content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+ box-shadow:inset 0 0 0 2px #ffcb78,inset 0 0 11px #ffbd4966
+}
+.arena-coop .coop-allies .coop-unit[data-chain-cue="finish"]::after{
+ box-shadow:inset 0 0 0 2px #fff0bd,inset 0 0 16px #ffd071a6
+}
+.arena-coop .coop-allies .coop-unit[data-chain-cue="finish"]:not(.is-dead) .coop-thumb{filter:brightness(1.2)}

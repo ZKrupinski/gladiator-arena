@@ -13,6 +13,7 @@
  // The REAL 5v5 playable Y bounds are 395..675 (not just spawn Y 405..653).
  // This affects sprite, trail, foot offsets, icon and raster FX AND neutral collision together;
  // it never touches collision or stored per-look size.
+ const LINK_LEAD_SECONDS=.28,LINK_FINISH_SECONDS=.34;
  const COOP_CAMERA_BODY_ZOOM=.60,COOP_FAR_Y=395,COOP_NEAR_Y=675,COOP_FAR_SCALE=.70;
  const perspectiveScale=y=>root.SpartacusBodyCollision?.depth?.('coop',y)??(
   COOP_FAR_SCALE+(1-COOP_FAR_SCALE)*Math.max(0,Math.min(1,(y-COOP_FAR_Y)/(COOP_NEAR_Y-COOP_FAR_Y)))
@@ -42,6 +43,22 @@
      '<canvas class="coop-thumb" width="112" height="104" data-thumb="'+u.id+'" aria-hidden="true"></canvas>'+
      '<span class="coop-unit-name">'+escape(u.name)+'</span><progress max="'+u.maxHp+'" value="'+u.hp+'"></progress>'+
      '<small class="coop-unit-state">'+(side==='ally'?'터치 · 엄호':'터치 · 집중')+'</small></button>').join('');
+  }
+  const allyCards=new Map(sim.units.filter(u=>u.side==='ally').map(u=>[u.id,$('[data-unit="'+u.id+'"]')]));
+  const chainCues=[];
+  function renderChainCue(time,hidden){
+   if(hidden)chainCues.length=0;
+   for(let i=chainCues.length-1;i>=0;--i)if(time>=chainCues[i].end)chainCues.splice(i,1);
+   for(const [id,card] of allyCards){
+    let phase='';
+    for(let i=chainCues.length-1;i>=0;--i){
+     const cue=chainCues[i];
+     if(time<cue.change&&id===cue.initiator){phase='lead';break;}
+     if(time>=cue.change&&id===cue.finisher){phase='finish';break;}
+    }
+    if(phase){if(card.dataset.chainCue!==phase)card.dataset.chainCue=phase;}
+    else if(card.dataset.chainCue)delete card.dataset.chainCue;
+   }
   }
   // Approved roster art. Only human opponents are mirrored for confrontation.
   function paintThumbnails(){
@@ -92,6 +109,7 @@
   }
   function results(){
    if(state.settled)return;state.settled=true;
+   renderChainCue(sim.time,true);
    const result=sim.result;let reward;
    try{reward=onFinish?.(result)||{};}catch(error){console.error('COOP_SETTLEMENT_FAILED',error);reward={error:'결과 저장에 실패했습니다. 저장 공간을 확인하세요.'};}
    root.ArenaAudio?.endMatch?.(result.win);const modal=$('.coop-modal');modal.hidden=false;
@@ -297,6 +315,10 @@
    C.step(sim,sim.result?dt:scaled);
    const events=sim.events.filter(e=>e.id>state.eventId);
    for(const e of events){state.eventId=e.id;state.fx.push(e);
+    if(e.type==='assist'&&e.damage>0&&e.initiator!==e.source&&allyCards.has(e.initiator)&&allyCards.has(e.source)){
+     const change=e.time+LINK_LEAD_SECONDS;
+     chainCues.push({initiator:e.initiator,finisher:e.source,change,end:change+LINK_FINISH_SECONDS});
+    }
     // Per-victim contact must never share the camera's team-wide throttle.
     if(e.damage>0){
      const victim=sim.units.find(u=>u.id===e.target);
@@ -325,6 +347,7 @@
    state.lens=root.ArenaCoopCamera?.advance?.(state.director,dt,{
     units:sim.units,mobile:host.clientWidth<=700,reduced,
     paused:state.paused,finished:!!sim.result})||{zoom:1,x:640,y:360};
+   renderChainCue(sim.time,state.settled);
    draw();if(!state.lastHud||now-state.lastHud>100){hud();state.lastHud=now;}
    if(!state.lastPortrait||now-state.lastPortrait>1200){paintThumbnails();state.lastPortrait=now;}
    root.ArenaAudio?.update?.({phase:sim.result?'result':'fight',paused:state.paused,combo:sim.teamwork.ally,health:C.alive(sim,'ally').reduce((n,u)=>n+u.hp/u.maxHp,0)/5,distance:100});

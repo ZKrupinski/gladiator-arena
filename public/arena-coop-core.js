@@ -179,7 +179,7 @@
     .sort((a,b)=>distance(a,target)-distance(b,target)).slice(0,count);
   candidates.forEach((ally,i)=>{
    ally.linkReady=s.time+4.5;
-   s.links.push({actor:ally.id,target:target.id,due:s.time+.35+i*.28,expires:s.time+3.4+i*.25,kind});
+   s.links.push({initiator:source.id,actor:ally.id,target:target.id,due:s.time+.35+i*.28,expires:s.time+3.4+i*.25,kind});
    emit(s,'link',source,ally,source.name+' → '+ally.name+' · '+kind,{victim:target.id});
   });
   return candidates.length>0;
@@ -200,7 +200,7 @@
     actor.name+(kind==='rescue'?' 동료 구출!':' 매복 준비!'),{victim:foe.id});
   return true;
  }
- function hurt(s,a,b,mult=1,kind='hit',chain=true){
+ function hurt(s,a,b,mult=1,kind='hit',chain=true,initiator){
   if(a.dead||b.dead)return 0;
   let target=b,amount=a.atk*CONTACT_RATE*mult*(.87+s.random()*.26)*(1-b.armor);
   // A brief, visible evasion; rooting/stagger prevents dodges and stops chain immunity.
@@ -234,7 +234,7 @@
   if(target.protectedUntil>s.time)amount*=.58;
   const damage=Math.min(target.hp,Math.max(1,Matchup?.damage?.(amount,a,target)??Math.round(amount)));
   target.hp-=damage;target.hit=.24;target.lastHitAt=s.time;a.damage+=damage;
-  emit(s,kind,a,target,(kind==='assist'?'협공 ':'')+'−'+damage,{damage});
+  emit(s,kind,a,target,(kind==='assist'?'협공 ':'')+'−'+damage,initiator?{damage,initiator}:{damage});
   if(target.hp<=0){
    target.dead=true;target.attack=null;target.counter=null;target.mode='';target.moving=false;target.deathAt=s.time;a.kills++;
    const fromX=target.x;shove(s,target,target.x>=a.x?330:-330);beginFlight(s,target,fromX,'death');
@@ -460,7 +460,7 @@
    if(!a||!b||a.dead||b.dead||s.time>l.expires)return false;
    if(s.time<l.due||distance(a,b)>215)return true;
    faceToward(s,a,b);a.swing=.4;
-   const dealt=hurt(s,a,b,l.kind==='총공세'?.85:1.05,'assist',false);
+   const dealt=hurt(s,a,b,l.kind==='총공세'?.85:1.05,'assist',false,a.side==='ally'?l.initiator:undefined);
    if(dealt){
     a.assists++;s.teamwork[a.side]++;
     if(a.side==='ally'&&l.kind!=='총공세')s.meter=clamp(s.meter+10,0,100);
