@@ -6,10 +6,10 @@ const image={width:180,height:240};
 const elements=new Map(),drawn=[];
 const node=(key)=>{
  if(elements.has(key))return elements.get(key);
- const el={dataset:{},style:{},hidden:false,disabled:false,textContent:'',innerHTML:'',
+ const el={classList:{toggle(){}},dataset:{},style:{},hidden:false,disabled:false,textContent:'',innerHTML:'',
   setAttribute(){},remove(){},focus(){},addEventListener(){},getClientRects(){return [1]},
   querySelector(){return node(key+' descendant')},querySelectorAll(){return []}};
- if(key==='canvas'){el.width=1280;el.height=720;el.getContext=()=>({});}
+ if(key==='.coop-stage'){el.width=1280;el.height=720;el.getContext=()=>({});}
  elements.set(key,el);return el;
 };
 const host=node('host');host.querySelector=selector=>node(selector);
@@ -32,8 +32,10 @@ assert.equal(drawn.length,10,'all ten portraits paint immediately');
 assert(drawn.slice(0,5).every(x=>x.flip===false),'ally thumbnails face enemy to the right');
 assert(drawn.slice(5).every(x=>x.flip===true),'human enemy thumbnails face the allies on the left');
 const html=host.innerHTML;
-assert(html.indexOf('class="coop-scoreboard"')>html.indexOf('class="coop-field"'),'portrait panels are below canvas');
+assert(html.indexOf('class="coop-scoreboard"')<html.indexOf('class="coop-field"'),'HUD is before the stage in keyboard and visual order');
 assert(html.includes('data-formation')&&html.includes('data-flank')&&html.includes('data-rally'),'whole-squad tactical buttons present');
+assert.match(html,/class="coop-stage" width="1280" height="720"/);
+assert.match(html,/class="coop-hud"[\s\S]+class="coop-tactics"/);
 assert(!html.includes('data-cover>'),'old separate cover button removed');
 const click=id=>host.handlers.click({target:{closest:()=>({dataset:{unit:id}})}});
 click('ally1');assert.equal(sim.cover.id,'ally1','direct ally tap immediately applies cover');
@@ -74,4 +76,4 @@ assert.match(rasterOnlySource,/const units=C\.depthOrder\(sim\.units\),items=uni
 assert.match(rasterOnlySource,/b\.classList\.toggle\('is-selected'/,
  'selection is still visible on the portrait HUD');
 
-console.log('PASS: 10 facing thumbnails, under-field panel, ally cover/enemy focus instant taps, team-wide tactics and paused command safety');
+console.log('PASS: 10 facing thumbnails, top-overlay panel, ally cover/enemy focus instant taps, team-wide tactics and paused command safety');

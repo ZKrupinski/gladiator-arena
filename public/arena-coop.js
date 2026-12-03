@@ -28,21 +28,46 @@
   host.className='arena-coop';host.setAttribute('aria-label','5vs5 실시간 협동전투');
   const previousFocus=document.activeElement,oldOverflow=document.body.style.overflow;
   const state={sim,host,frame:0,last:0,eventId:0,fx:[],paused:false,settled:false,selected:null,flash:0,nextCinematicAt:0,cinematic:null,focusFrame:null, director:root.ArenaCoopCamera?.create?.()||null,lens:{zoom:1,x:640,y:360}};current=state;
-  host.innerHTML='<header class="coop-header"><div><small>CONCORDIA · TEAM ARENA</small><h1>5 vs 5 협동전투</h1></div><div class="coop-clock" aria-label="남은 시간">2:00</div><div class="coop-header-actions"><button data-pause>일시정지</button><button data-exit>철수</button></div></header>'+
-   '<div class="coop-field"><canvas width="1280" height="720" aria-label="열 명이 동시에 싸우는 전장. 아래와 위의 버튼으로 명령할 수 있습니다."></canvas><div class="coop-callout" role="status"></div><div class="coop-pause-layer" hidden><strong>전투 일시정지</strong><span>명령과 전투 시간이 함께 멈춥니다.</span><button data-resume>계속하기</button></div></div>'+
+  host.innerHTML='<div class="coop-hud"><header class="coop-header"><h1>5:5 <span>협동전투</span></h1><div class="coop-clock" aria-label="남은 시간">2:00</div><div class="coop-header-actions"><button data-pause type="button">일시정지</button><button data-exit type="button">철수</button></div></header>'+
    '<div class="coop-scoreboard" aria-label="전투중 아군·적군을 지정하는 썸네일 전술 패널"><div class="coop-team coop-allies" role="group" aria-label="아군 썸네일 · 누르면 즉시 엄호"></div><div class="coop-versus" aria-hidden="true">VS</div><div class="coop-team coop-enemies" role="group" aria-label="적군 썸네일 · 누르면 즉시 집중공격"></div></div>'+
-   '<footer class="coop-footer"><div class="coop-orders"><button data-formation>방어진형 <small>아군 전체 피해 감소 · 패링 강화</small></button><button data-flank>양익 돌파 <small>아군 전체 4.5초 돌진</small></button><button data-rally>연계 총공세 <small>연계 60 소모 · 전원 협공</small></button><div class="coop-gauge"><label>연계 <b data-meter>25 / 100</b></label><progress max="100" value="25"></progress></div></div><p class="coop-help">파란 아군 썸네일을 누르면 7초 엄호 · 붉은 적 썸네일을 누르면 6초 집중 공격 · 하단은 전원에게 적용되는 전술</p><div class="coop-log" aria-label="최근 전투 상황"></div></footer>'+
+   '<div class="coop-tactics"><div class="coop-orders" role="group" aria-label="전원 전술"><button data-formation type="button" title="아군 전체 피해 감소 · 패링 강화">방어진형 <small class="coop-order-state" aria-label="방어진형 상태"></small></button><button data-flank type="button" title="아군 전체 4.5초 돌진">양익 돌파 <small class="coop-order-state" aria-label="양익 돌파 상태"></small></button><button data-rally type="button" title="연계 60 소모 · 전원 협공">연계 총공세</button><div class="coop-gauge"><label for="coop-team-meter">연계 <b data-meter>25 / 100</b></label><progress id="coop-team-meter" max="100" value="25"></progress></div></div>'+
+   '<p class="coop-sr">파란 초상화는 아군 엄호, 붉은 초상화는 적군 집중 공격. 전술 버튼은 아군 전체에 적용됩니다.</p></div>'+
+   '<div class="coop-callout" role="status"></div><div class="coop-log coop-sr" aria-label="최근 전투 상황"></div></div>'+
+   '<div class="coop-field"><canvas class="coop-stage" width="1280" height="720" aria-label="열 명이 동시에 싸우는 전장. 위쪽 버튼으로 명령할 수 있습니다."></canvas></div>'+
+   '<div class="coop-pause-layer" hidden><strong>전투 일시정지</strong><span>명령과 전투 시간이 함께 멈춥니다.</span><button data-resume>계속하기</button></div>'+
    '<div class="coop-modal" hidden></div>';
   document.body.append(host);document.body.style.overflow='hidden';
-  const $=q=>host.querySelector(q),canvas=$('canvas'),ctx=canvas.getContext('2d'),bg=new Image();
+  const $=q=>host.querySelector(q),canvas=$('.coop-stage'),ctx=canvas.getContext('2d'),bg=new Image();
   bg.src='assets/new-era/arena.webp';
+  const field=$('.coop-field');
+  // Keep the 1280×720 combat world. Extra landscape viewport area extends
+  // only the painted stands/sand, never the characters, camera or hit space.
+  let projection={scale:1,x:0,y:0,left:0,top:0,right:1280,bottom:720};
+  function fitStage(){
+   const w=field.clientWidth||1280,h=field.clientHeight||720;
+   const landscape=w>=h;
+   const density=Math.min(root.devicePixelRatio||1,1.5,1920/w,1080/h);
+   const width=landscape?Math.round(w*density):1280;
+   const height=landscape?Math.round(h*density):720;
+   if(canvas.width!==width)canvas.width=width;
+   if(canvas.height!==height)canvas.height=height;
+   const scale=Math.min(width/1280,height/720);
+   const x=(width-1280*scale)/2,y=(height-720*scale)/2;
+   projection={scale,x,y,left:-x/scale,top:-y/scale,right:(width-x)/scale,bottom:(height-y)/scale};
+   host.classList.toggle('coop-landscape',landscape);
+  }
+  // ResizeObserver also catches mobile browser chrome changing the viewport.
+  const stageResize=typeof root.ResizeObserver==='function'?new root.ResizeObserver(fitStage):null;
+  stageResize?.observe(field);
+  if(!stageResize)root.addEventListener('resize',fitStage);
+  fitStage();
   for(const side of ['ally','enemy']){
    const team=$(side==='ally'?'.coop-allies':'.coop-enemies');
    team.innerHTML=sim.units.filter(u=>u.side===side).map(u=>
      '<button class="coop-unit" type="button" data-unit="'+u.id+'" aria-label="'+escape(u.name)+(side==='ally'?' 즉시 엄호':' 즉시 집중 공격')+'" aria-pressed="false">'+
      '<canvas class="coop-thumb" width="112" height="104" data-thumb="'+u.id+'" aria-hidden="true"></canvas>'+
-     '<span class="coop-unit-name">'+escape(u.name)+'</span><progress max="'+u.maxHp+'" value="'+u.hp+'"></progress>'+
-     '<small class="coop-unit-state">'+(side==='ally'?'터치 · 엄호':'터치 · 집중')+'</small></button>').join('');
+     '<span class="coop-unit-info"><span class="coop-unit-name">'+escape(u.name)+'</span><progress aria-label="체력" max="'+u.maxHp+'" value="'+u.hp+'"></progress>'+
+     '<small class="coop-unit-state"></small></span></button>').join('');
   }
   const allyCards=new Map(sim.units.filter(u=>u.side==='ally').map(u=>[u.id,$('[data-unit="'+u.id+'"]')]));
   const chainCues=[];
@@ -102,7 +127,7 @@
   $('[data-pause]').onclick=()=>{if(!sim.result)pause(!state.paused);};
   $('[data-resume]').onclick=()=>pause(false);
   function close(){
-   cancelAnimationFrame(state.frame);document.removeEventListener('visibilitychange',visibility);
+   cancelAnimationFrame(state.frame);stageResize?.disconnect();root.removeEventListener('resize',fitStage);document.removeEventListener('visibilitychange',visibility);
    document.removeEventListener('keydown',keys);root.removeEventListener('beforeunload',unload);
    root.ArenaAudio?.leave?.();host.remove();document.body.style.overflow=oldOverflow;current=null;
    onClose?.();if(previousFocus?.isConnected)previousFocus.focus();
@@ -209,32 +234,27 @@
   // dotted tactical beams, primitive impact bursts or canvas damage text.
   // Preserve approved sprites, directional PNG impact effects and the HUD.
   function draw(){
-   const mobile=host.clientWidth<=700,field=$('.coop-field');
-   const width=mobile?Math.round(field.clientWidth*1.5):1280,height=mobile?Math.round(field.clientHeight*1.5):720;
-   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
-   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#100c09';ctx.fillRect(0,0,width,height);
-   if(mobile){const visible=C.alive(sim),xs=visible.map(u=>u.x),left=Math.min(...xs,640),right=Math.max(...xs,640);
-    // Keep enough of the arena in view even when only two fighters remain.
-    const desired=Math.max(920,right-left+235);
-    state.cameraWidth=(state.cameraWidth||1280)+(desired-(state.cameraWidth||1280))*.06;
-    const desiredCenter=(left+right)/2;
-    state.mobileCenter=(state.mobileCenter??desiredCenter)+(desiredCenter-(state.mobileCenter??desiredCenter))*.07;
-    const scale=Math.min(width/state.cameraWidth,height/720);
-    ctx.setTransform(scale,0,0,scale,width/2-state.mobileCenter*scale,(height-720*scale)/2);
-   }
+   const {scale,x,y,left,top,right,bottom}=projection;
+   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
+   ctx.setTransform(scale,0,0,scale,x,y);
    const reduced=!!root.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
    const shot=root.ArenaCombatFeel?.sample?.(state,{reduced,team:true})||{x:0,y:0,angle:0,zoom:1};
    const lens=state.lens||{zoom:1,x:640,y:360};
    // One WORLD camera for the backdrop, corpses, fighters and all raster effects.
-   const anchorX=mobile?(state.mobileCenter??640):640;
-   const centerX=mobile?anchorX+(lens.x-640)*.40:lens.x;
-   ctx.save();ctx.translate(anchorX,360);ctx.scale(lens.zoom,lens.zoom);ctx.translate(-centerX,-lens.y);
+   ctx.save();ctx.translate(640,360);ctx.scale(lens.zoom,lens.zoom);ctx.translate(-lens.x,-lens.y);
    // Keep a readable horizon: a very small nudge only during push-in shots.
    const vibration=Math.min(.46,Math.max(0,(lens.zoom-1)/.04));
    ctx.translate((shot.x||0)*vibration,(shot.y||0)*vibration);
    // 5v5 has its own two-depth-lane ground plane, distinct from Capua's single court.
-   // Always use the original Colosseum backdrop here, regardless of venue toggle.
-   if(bg.complete&&bg.naturalWidth){const horizon=bg.naturalHeight*.76;ctx.drawImage(bg,0,0,bg.naturalWidth,horizon,0,0,1280,350);ctx.drawImage(bg,0,horizon,bg.naturalWidth,bg.naturalHeight-horizon,0,350,1280,370);}else{ctx.fillStyle='#69503b';ctx.fillRect(0,0,1280,720);}
+   // Extend the original Colosseum painting around the original horizon.
+   // Keep the two ground-depth lanes and all actor proportions intact.
+   const lx=left<-.5?left-32:0,rx=right>1280.5?right+32:1280;
+   const ty=top<-.5?top-24:0,by=bottom>720.5?bottom+24:720;
+   if(bg.complete&&bg.naturalWidth){
+    const horizon=bg.naturalHeight*.76;
+    ctx.drawImage(bg,0,0,bg.naturalWidth,horizon,lx,ty,rx-lx,350-ty);
+    ctx.drawImage(bg,0,horizon,bg.naturalWidth,bg.naturalHeight-horizon,lx,350,rx-lx,by-350);
+   }else{ctx.fillStyle='#69503b';ctx.fillRect(lx,ty,rx-lx,by-ty);}
    // Every raster effect and its owner share one world-depth painter order.
    // A distant slash cannot cover a closer gladiator just because FX are late.
    const units=C.depthOrder(sim.units),items=units.map((u,i)=>({
@@ -292,7 +312,7 @@
     b.querySelector('progress').value=u.hp;
     b.querySelector('.coop-unit-state').textContent=u.dead?'전투 불능':
      active?(ally?'엄호 '+remaining+'초':'집중 '+remaining+'초'):
-     cooldown?'재사용 '+cooldown+'초':ally?'터치 · 엄호':'터치 · 집중';
+     cooldown?'재사용 '+cooldown+'초':'';
    }
    $('[data-meter]').textContent=Math.floor(sim.meter)+' / 100';$('progress[max="100"]').value=sim.meter;
    const formationCD=Math.max(0,Math.ceil(sim.formationReady-sim.time));
@@ -301,8 +321,11 @@
    const flankTime=Math.max(0,Math.ceil((sim.flank?.until||0)-sim.time));
    $('[data-formation]').disabled=!!sim.result||state.paused||formationCD>0;
    $('[data-flank]').disabled=!!sim.result||state.paused||flankCD>0;
-   $('[data-formation]').innerHTML='방어진형 <small>'+(formationTime?'유지 '+formationTime+'초':formationCD?'재사용 '+formationCD+'초':'피해 감소 + 패링 강화')+'</small>';
-   $('[data-flank]').innerHTML='양익 돌파 <small>'+(flankTime?'돌파 '+flankTime+'초':flankCD?'재사용 '+flankCD+'초':'전원 돌진 4.5초')+'</small>';
+   for(const [selector,active,wait] of [['[data-formation]',formationTime,formationCD],['[data-flank]',flankTime,flankCD]]){
+    const button=$(selector);
+    button.classList.toggle('is-order-live',active>0);
+    button.querySelector('.coop-order-state').textContent=active?active+'초':wait?wait+'초':'';
+   }
    $('[data-rally]').disabled=!!sim.result||state.paused||sim.meter<60;
    $('.coop-enemies').setAttribute('aria-label','적군 · 집중 공격 재사용 '+Math.max(0,Math.ceil(sim.focusReady-sim.time))+'초');
    if(state.calloutUntil<sim.time)$('.coop-callout').textContent='';

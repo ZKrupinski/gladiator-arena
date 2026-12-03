@@ -76,8 +76,44 @@ async function run(){
   assert(finalHits.some(e=>e.source==='ally1'&&!e.initiator),'rally fixture landed');
   assert(finalHits.some(e=>e.source==='enemy1'&&!e.initiator),'enemy fixture landed');
   assert.deepEqual(await roles(),[]);
+  // The HUD floats over the whole viewport without forcing the arena smaller.
+  for(const [width,height] of [[1280,720],[960,720],[844,390],[390,844]]){
+   await page.setViewportSize({width,height});await settle();
+   const layout=await page.evaluate(()=>{
+    const box=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom};};
+    const root=document.querySelector('.arena-coop'),canvas=document.querySelector('.coop-stage');
+    const elements=[...root.querySelectorAll('.coop-hud button,.coop-gauge')];
+    return {field:box('.coop-field'),stage:box('.coop-stage'),hud:box('.coop-hud'),
+     scoreboard:box('.coop-scoreboard'),tactics:box('.coop-tactics'),
+     pixels:[canvas.width,canvas.height],scale:[canvas.getContext('2d').getTransform().a,canvas.getContext('2d').getTransform().d],
+     controls:elements.every(el=>{const r=el.getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight&&r.height>=28;}),
+     noScroll:root.scrollWidth<=innerWidth&&root.scrollHeight<=innerHeight};
+   });
+   assert.deepEqual(layout.field,{x:0,y:0,w:width,h:height,bottom:height});
+   assert(Math.abs(layout.scale[0]-layout.scale[1])<.0001,'uniform sprite scaling');
+   if(width>=height){
+    assert.deepEqual(layout.stage,layout.field);
+    assert(Math.abs(layout.pixels[0]/layout.pixels[1]-width/height)<.01);
+   }else{
+    assert.deepEqual(layout.pixels,[1280,720]);
+    assert(Math.abs(layout.stage.w/layout.stage.h-16/9)<.01);
+    assert(Math.abs(layout.stage.y*2+layout.stage.h-height)<1);
+   }
+   assert(layout.controls&&layout.noScroll,'all controls visible with no scroll '+width+'x'+height);
+   assert(layout.tactics.bottom<Math.min(165,height*.39),JSON.stringify(layout));
+   assert(layout.scoreboard.bottom<=layout.tactics.y);
+   if(process.env.COOP_QA_SHOTS)await page.screenshot({path:process.env.COOP_QA_SHOTS+'/'+width+'x'+height+'.png'});
+  }
+  await page.locator('[data-pause]').click();
+  assert(await page.locator('.coop-pause-layer').isVisible());
+  await page.locator('[data-resume]').click();
+  assert(!await page.locator('.coop-pause-layer').isVisible());
+  await page.locator('[data-exit]').click();
+  assert(await page.locator('[data-retreat]').isVisible());
+  await page.locator('[data-stay]').click();
+  assert(!await page.locator('.coop-modal').isVisible());
   assert.deepEqual(errors,[]);
-  console.log('PASS: mobile entrypoint, real parry/assist, ordered ally-only cue, no early or expired highlight, and no rally/enemy false positive');
+  console.log('PASS: mobile entrypoint, real parry/assist, ordered ally-only cue, no early or expired highlight, no rally/enemy false positive, and fullframe HUD / pause / retreat checks at four aspect ratios');
  }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.kill());
