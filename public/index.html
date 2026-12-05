@@ -403,7 +403,7 @@ body{min-height:100dvh;overscroll-behavior:none}
 <script src="arena-beasts.js?v=action-authoring-v46"></script><script src="arena-beast-vfx.js?v=2-upper-strike"></script>
 <script src="arena-beast-stage-previews.js?v=versus-v5"></script>
 <script src="arena-lineup-visual.js?v=2"></script><script src="arena-herald.js?v=3"></script>
-<script src="arena-carnifex.js?v=turn-drag-sync-v100-20261026"></script><script src="arena-entrance.js?v=wolf-surfaces-pace-20261022"></script><script src="arena-focus.js?v=combat-drama-v6"></script><script src="arena-motion.js?v=strong-contact-flash-rumble-v124-20261028"></script><script src="arena-combat-feel.js?v=contact-flash-rumble-v122-20261028"></script><script src="arena-animated-vfx.js?v=3"></script><script src="arena-raster-vfx.js?v=4-isolated"></script><script src="arena-audio.js?v=training-hit-v1"></script>
+<script src="arena-carnifex.js?v=turn-drag-sync-v100-20261026"></script><script src="arena-entrance.js?v=wolf-surfaces-pace-20261022"></script><script src="arena-focus.js?v=combat-drama-v6"></script><script src="arena-motion.js?v=strong-contact-flash-rumble-v124-20261028"></script><script src="arena-combat-feel.js?v=contact-flash-rumble-v122-20261028"></script><script src="arena-heavy-rhythm.js?v=unified-duel-rhythm-v136"></script><script src="arena-animated-vfx.js?v=3"></script><script src="arena-raster-vfx.js?v=4-isolated"></script><script src="arena-audio.js?v=training-hit-v1"></script>
 <script src="ludus-recovery.js?v=overexertion-v69"></script><script src="ludus-training-risk.js?v=five-stats-v97"></script><script src="ludus-roster.js?v=five-stats-v97"></script>
 <script src="capua-venue.js?v=capua-night-crowd-v4-20261026"></script>
 <script>window.GLADIATOR_ASSETS={"murmillo": "assets/new-era/retiarius_atlas.png?v=4.0-g753935a6", "thraex": "assets/new-era/thraex_atlas.png?v=4.0-g753935a6", "retiarius": "assets/new-era/murmillo_atlas.png?v=4.0-g753935a6", "fx": "assets/new-era/fx_atlas.png?v=4.0-g753935a6", "fx_thraex": "assets/new-era/fx_retiarius_atlas.png?v=4.0-g753935a6", "fx_retiarius": "assets/new-era/fx_thraex_atlas.png?v=4.0-g753935a6", "bg": "assets/new-era/arena.webp?v=4.0-g753935a6"};</script>
@@ -2003,7 +2003,7 @@ function emitAttackFx(attacker,victim,special=false,guarded=false,ko=false,varia
  const fxOwner=guarded?victim:attacker;
  addFx(frame,fxOwner.x+offsetX,FLOOR-FIGHTER_DRAW_SIZE*.53+offsetY,{
   art,w,h,flip:guarded?victim.face<0:flip,alpha,duration,
-  sequence:dash?'dash':guarded?'guard':duelBeat==='miss'?duelHeavyStyle(attacker.cls).missFx:special?'special':null,
+  sequence:dash?'dash':guarded?'guard':duelBeat==='miss'?(window.ArenaHeavyRhythm?.profile(attacker.cls).missFx||'slash'):special?'special':null,
   owner:fxOwner,offsetX,offsetY,rotation,atlas,track:'body',
   delay:duelBeat==='miss'?.12:duelBeat==='guard'?.11:guarded||dash?0:special?.09:0
  });
@@ -2153,30 +2153,8 @@ function launchCombatRecoil(target,dir,distance,kind){
   amp:kind==='parry'?15:20,dir:side};
  return target.specialRecoil;
 }
-// Distinct approved prep and follow-through per fighting style. The clock
-// drives painted poses only; attack resolution still reads the original move.
-const DUEL_HEAVY_STYLE=Object.freeze({
- murmillo:Object.freeze({prep:'guard',ready:.065,missReady:.090,missFx:'slash',rebound:.13,follow:.065}),
- thraex:Object.freeze({prep:'idle',ready:.055,missReady:.080,missFx:'sweep',rebound:.12,follow:.074}),
- retiarius:Object.freeze({prep:'guard',ready:.080,missReady:.105,missFx:'thrust',rebound:.11,follow:.061})
-});
-const duelHeavyStyle=cls=>DUEL_HEAVY_STYLE[cls]||DUEL_HEAVY_STYLE.murmillo;
-function duelHeavyBeat(lunge){
- if(!lunge?.duelBeat)return null;
- const elapsed=Math.max(0,lunge.total-lunge.t),end=lunge.travel;
- const outcome=lunge.duelBeat,style=lunge.beatStyle||duelHeavyStyle(),ready=outcome==='miss'?style.missReady:style.ready;
- const u=clamp((elapsed-ready)/(end-ready),0,1);
- const smooth=v=>v*v*(3-2*v);
- let progress=smooth(u);
- if(outcome==='guard'&&elapsed>=end){
-  const settle=clamp((elapsed-end)/.23,0,1);
-  progress-=style.rebound*Math.pow(Math.sin(Math.PI*settle),1.25);
- }else if(outcome==='miss'&&elapsed>=end){
-  const out=clamp((elapsed-end)/.07,0,1),back=clamp((elapsed-end-.17)/.15,0,1);
-  progress+=style.follow*smooth(out)*(1-smooth(back));
- }
- return {elapsed,ready,prep:style.prep,progress,quiet:elapsed<ready,echoes:elapsed>=ready+.025&&elapsed<end+.08&&outcome!=='guard'};
-}
+// Native simulator coordinates and timers are unchanged by this paint cue.
+const duelHeavyBeat=lunge=>window.ArenaHeavyRhythm?.lunge(lunge)||null;
 function crowdEvent(kind){if(S.careerMatch&&S.crowd)ArenaCrowd.record(S.crowd,kind,clock);}
 function attack(f,victim,special=false,dashImpact=false){
  if(!f||!victim||S.phase!=='fight'||f.dead||victim.dead||f.stagger>0)return;
@@ -2201,9 +2179,9 @@ function attack(f,victim,special=false,dashImpact=false){
    const lunge={fromX,toX:f.x,t:special?.82:.58,
     total:special?.82:.58,travel:special?.19:.14};
    if(special){
-    if(!f.beastType&&!victim.beastType){
+    if(window.ArenaHeavyRhythm){
      lunge.duelBeat='miss'; // upgraded below only on actual contact
-     lunge.beatStyle=duelHeavyStyle(f.cls);
+     lunge.beatClass=f.beastType?'beast':f.cls;
     }
     f.specialLunge=lunge;f.attackLunge=null;
    }
@@ -3360,7 +3338,7 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
  // A brief white silhouette on the HIT actor only (never every sprite or HUD).
  // Canvas filter operates on original per-pixel alpha, so cutout edges remain
  // transparent; all classes and beast atlases use the same render path.
- window.ArenaMotion?.drawHitFlash?.(ctx,impactVisual.flash*(f.hitVisual?.duelBlockBeat?.48:1),renderActor);
+ window.ArenaMotion?.drawHitFlash?.(ctx,impactVisual.flash*(f.hitVisual?.duelBlockBeat?(window.ArenaHeavyRhythm?.BLOCK_FLASH??.48):1),renderActor);
  ctx.restore();
  ctx.globalAlpha=1;
  // Both factions use the real head/foot camera projection, without
@@ -3950,7 +3928,7 @@ window.LudusBridge={
   }
   if(h&&(h.appearance==='legacy'||isCustomMurmillo(h)||isAnimatedMurmillo(h)))return null;
   const atlas=h?growthImage(h):GROWTH_IMAGES.get(unit?.look||'murmillo_a_L1');
-  const frame={idle:0,walk:1,attack:2,guard:6,dodge:8,hit:7,death:11}[kind]??0;
+  const frame={idle:0,walk:1,attack:2,special:3,guard:6,dodge:8,hit:7,death:11}[kind]??0;
   return atlas?.frames?.[frame]||atlas?.frames?.[0]||null;
  },
  practiceEnemySprite:(visualId,kind='idle')=>{
@@ -4032,7 +4010,7 @@ window.ChampionMurmillo?.onReady(()=>{
 S.player=fighter('murmillo',335,false);S.enemy=fighter('retiarius',950,true);updateHud();requestAnimationFrame(loop);
 })();
 </script>
-<script src="ludus-scene.js?v=atomic-lobby-reveal-v107-20261026"></script><script src="practice-scale-profiles.js?v=registry-sync-v1-20261028"></script><script src="practice-visual-profiles.js?v=vfx-direction-v58"></script><script src="ludus-practice.js?v=contact-flash-rumble-v122-20261028"></script><script src="ludus-training-runtime.js?v=studio-scale-parity-v95"></script><script src="ludus-doctore-anim.js?v=training-fit-v71"></script><script src="ludus-approved-scenes.js?v=atomic-market-training-v108-20261027"></script><script src="ludus-armory-live.js?v=five-stats-v96"></script><script src="arena-coop-core.js?v=chain-portrait-v133"></script><script src="arena-coop-match.js?v=five-stats-v97"></script><script src="arena-coop-camera.js?v=concordia-camera-v64"></script><script src="arena-coop.js?v=arena-fullframe-v134-command-target-v135"></script><script src="ludus-cards.js?v=five-stats-v96"></script>
+<script src="ludus-scene.js?v=atomic-lobby-reveal-v107-20261026"></script><script src="practice-scale-profiles.js?v=registry-sync-v1-20261028"></script><script src="practice-visual-profiles.js?v=vfx-direction-v58"></script><script src="ludus-practice.js?v=contact-flash-rumble-v122-20261028-duel-rhythm-v136"></script><script src="ludus-training-runtime.js?v=studio-scale-parity-v95"></script><script src="ludus-doctore-anim.js?v=training-fit-v71"></script><script src="ludus-approved-scenes.js?v=atomic-market-training-v108-20261027"></script><script src="ludus-armory-live.js?v=five-stats-v96"></script><script src="arena-coop-core.js?v=chain-portrait-v133-duel-rhythm-v136"></script><script src="arena-coop-match.js?v=five-stats-v97"></script><script src="arena-coop-camera.js?v=concordia-camera-v64"></script><script src="arena-coop.js?v=arena-fullframe-v134-command-target-v135-duel-rhythm-v136"></script><script src="ludus-cards.js?v=five-stats-v96"></script>
 
 </body></html>
 

@@ -18,15 +18,16 @@ const server=spawn('python',['-u','-m','http.server','0','--bind','127.0.0.1','-
    const specs=['murmillo','thraex','retiarius'].flatMap(cls=>['miss','guard','hit'].map(outcome=>({cls,outcome})));
    specs.push({cls:'murmillo',outcome:'guard',animated:'murmillo_motion_v3'},
     ...['murmillo_champion_red','murmillo_redcrest_new_v1','murmillo_redcrest_alt_v1'].map(variant=>({cls:'murmillo',outcome:'guard',variant})),
-    {cls:'retiarius',outcome:'hit',beast:true},{cls:'thraex',outcome:'guard',enemy:true});
+    {cls:'retiarius',outcome:'hit',beast:true},{cls:'thraex',outcome:'guard',enemy:true},
+    {cls:'murmillo',outcome:'hit',native:true,enemy:true});
    const registered=await page.evaluate(()=>SpartacusGladiators.custom().map(x=>x.visualId));
    specs.push(...registered.map(look=>({cls:'murmillo',outcome:'hit',look})));
    await page.evaluate(async()=>{
     await Promise.all([ChampionMurmillo.loadAssets(),NewMurmillo.loadAssets(),AltMurmillo.loadAssets(),MurmilloMotion.loadAssets()]);
    });
    for(const spec of specs){
-    const key=[spec.cls,spec.outcome,spec.animated,spec.variant,spec.look,spec.beast?'beast':null,spec.enemy?'enemy':null].filter(Boolean).join('/');
-    result[key]=await page.evaluate(async ({cls,outcome,animated,variant,look,beast,enemy})=>{
+    const key=[spec.cls,spec.outcome,spec.animated,spec.variant,spec.look,spec.beast?'beast':null,spec.native?'native':null,spec.enemy?'enemy':null].filter(Boolean).join('/');
+    result[key]=await page.evaluate(async ({cls,outcome,animated,variant,look,beast,enemy,native})=>{
      const q=__arenaQA;
      document.querySelector('#classChoice').value=enemy?'murmillo':cls;
      document.querySelector('#opponentChoice').value=enemy?cls:(cls==='retiarius'?'thraex':'retiarius');
@@ -36,7 +37,7 @@ const server=spawn('python',['-u','-m','http.server','0','--bind','127.0.0.1','-
      if(animated)Object.assign(f,{motionVariant:animated,growthType:'murmillo_a',growthLevel:5});
      if(variant)f.championVariant=variant;
      if(look){f.registeredAppearance=look;await Promise.all(['idle','guard','heavy'].map(action=>SpartacusExtraGladiatorArt.loadAction(look,action)));}
-     if(beast){await ArenaBeasts.ensure('lion');ArenaBeasts.apply(e,'lion');}
+     if(beast||native){await ArenaBeasts.ensure('lion');ArenaBeasts.apply(native?f:e,'lion');}
      const x=enemy?870:410,dir=enemy?-1:1;
      Object.assign(f,{x,dead:false,st:100,cd:0,attackCD:0,stagger:0,face:dir,guard:false});
      Object.assign(e,{x:x+dir*(outcome==='miss'?680:240),hp:100,maxHp:100,st:100,face:-dir,invuln:0,dodge:0,
@@ -66,7 +67,7 @@ const server=spawn('python',['-u','-m','http.server','0','--bind','127.0.0.1','-
   const styles={murmillo:['guard','slash'],thraex:['idle','sweep'],retiarius:['guard','thrust']};
   for(const [key,res] of Object.entries(after)){
    const [cls,outcome,extra]=key.split('/');
-   if(extra==='beast'){assert.equal(res.tag,null);continue;}
+   if(extra==='native'){assert.equal(res.tag,'hit');assert.equal(res.visualResults[.02].pose,'idle');assert.equal(res.visualResults[.115].pose,'special');continue;}
    assert.equal(res.tag,outcome,key);assert.equal(res.visualResults[.02].pose,styles[cls][0],key);
    assert.equal(res.visualResults[.115].pose,'special',key);
    assert(Object.values(res.visualResults).every(v=>v.visible),'approved sprite never blanks: '+key);
@@ -83,9 +84,9 @@ const server=spawn('python',['-u','-m','http.server','0','--bind','127.0.0.1','-
   if(process.env.DUEL_BASELINE_HTML){
    const before=await capture(process.env.DUEL_BASELINE_HTML);
    for(const k of Object.keys(after))assert.deepEqual(after[k].live,before[k].live,'gameplay unchanged for '+k);
-   assert.deepEqual(after['retiarius/hit/beast'],before['retiarius/hit/beast'],'beast encounter untouched');
-   for(const cls of ['thraex','retiarius'])
-    assert(before[cls+'/hit'].visualResults[.02].dx>after[cls+'/hit'].visualResults[.02].dx,'visible anticipation: '+cls);
+   assert.deepEqual(after['retiarius/hit/beast'].live,before['retiarius/hit/beast'].live,'beast encounter rules unchanged');
+   for(const cls of ['murmillo','thraex','retiarius'])
+    assert.deepEqual(after[cls+'/hit'].visualResults,before[cls+'/hit'].visualResults,'shared renderer retains the prior duel cadence: '+cls);
   }
   console.log('PASS: '+Object.keys(after).length+' duel cases, three classes, animated/custom appearances and the opponent; all gameplay unchanged.');
  }finally{await browser.close();}

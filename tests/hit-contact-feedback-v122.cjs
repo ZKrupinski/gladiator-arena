@@ -45,7 +45,7 @@ const start=code.indexOf('for(const e of events){state.eventId=e.id;state.fx.pus
 const end=code.indexOf("    if(['link','cover'",start);assert(start>0&&end>start);
 const a=actor(),b=actor(),c=actor();a.id='a';b.id='b';c.id='c';
 const sim={units:[a,b,c],time:10},teamState={fx:[],eventId:0,nextImpactAt:11};
-vm.runInNewContext(code.slice(start,end)+'}',{state:teamState,sim,allyCards:new Map(),events:[
+vm.runInNewContext(code.slice(start,end)+'}',{state:teamState,sim,rhythm:null,heavyEnds:new Map(),heavyBlocks:new Map(),allyCards:new Map(),events:[
  {id:1,type:'hit',source:'a',target:'b',damage:4},
  {id:2,type:'assist',source:'a',target:'c',damage:3},
  {id:3,type:'dash',source:'a',target:'a'}],root:{ArenaMotion:M,ArenaCombatFeel:feel}});

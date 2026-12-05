@@ -350,7 +350,7 @@ function sparks(target,force=false){
 }
 // Use the approved 8-frame directional RGBA effects from normal arena fights.
 // No fake geometry arcs or newly drawn vector attack effects.
-function emitVfx(kind,unit,other,emphasis=false){
+function emitVfx(kind,unit,other,emphasis=false,visual=null){
  if(!battle||unit.seat<0||!COURTS[unit.seat])return;
  const court=COURTS[unit.seat],perspective=unitPerspective(unit),fx=root.ArenaRasterFX;
  // Match the same orientation used by sprite() / drawDefeatPose().
@@ -373,9 +373,9 @@ function emitVfx(kind,unit,other,emphasis=false){
  if(!geometry)return;
  battle.fx.push({seat:unit.seat,kind:chosen,x:geometry.x,y:geometry.y,
   width:geometry.width,height:geometry.height,face:geometry.face,
-  age:0,duration:fx.FAMILIES[chosen].duration||.34,
+  age:0,duration:visual?.duration??(fx.FAMILIES[chosen].duration||.34),
   depth:court.y-(unit.side==='enemy'?12:0)+.6,
-  front:unit.side==='ally'?1:0,alpha:emphasis?1:.87});
+  front:unit.side==='ally'?1:0,alpha:visual?.alpha??(emphasis?1:.87)});
 }
 function beginRemoval(unit){
  if(!battle||unit.retiring||unit.seat<0)return;
@@ -496,7 +496,7 @@ function refreshPracticeLevel(hero){
  hero.level=next.level;
  root.ArenaAudio?.play?.('victory',{gain:.38});
 }
-function deal(attacker,target,multiplier=1,style='normal'){
+function deal(attacker,target,multiplier=1,style='normal',heavyGuard=false){
  if(attacker.dead||target.dead)return;
  const crit=Math.random()<(attacker.side==='ally'?.17:.09);
  const power=style==='special'?(attacker.sp??attacker.atk*1.55/.65)*.65:attacker.atk;
@@ -510,8 +510,8 @@ function deal(attacker,target,multiplier=1,style='normal'){
  // KO uses a short body impact, NEVER a fresh attack/finisher graphic.
  // Normal surviving targets still show the directional weapon stroke.
  if(isKO)emitVfx('hit',target,attacker,true);
- else emitVfx(crit?'sweep':attacker.swings%3===0?'thrust':'slash',attacker,target,crit);
- playCombatSound(isKO||crit?'heavy_hit':'hit',target,isKO?.98:crit?.87:.70);
+ else if(!heavyGuard)emitVfx(style==='special'?'special':crit?'sweep':attacker.swings%3===0?'thrust':'slash',attacker,target,crit);
+ if(!heavyGuard||isKO)playCombatSound(isKO||crit?'heavy_hit':'hit',target,isKO?.98:crit?.87:.70);
  const c=COURTS[target.seat],sign=attacker.side==='ally'?1:-1;
  const contactX=target.x;
  const knock=isKO?(style==='parry'||style==='special'?235:175):style==='parry'?158:style==='special'?112:crit?34:18;
@@ -523,9 +523,10 @@ function deal(attacker,target,multiplier=1,style='normal'){
    height:reduced?12:isKO?145:92,reduced,kind:isKO?'death':style};
   if(!isKO){target.stun=Math.max(target.stun,.79);target.windup=0;target.target=null;target.hit=Math.max(target.hit,.76);}
  }
- root.ArenaCombatFeel?.event?.(battle,style==='parry'?'reversal':
+ root.ArenaCombatFeel?.event?.(battle,heavyGuard?'guard':style==='parry'?'reversal':
    style==='special'?'special':crit?'strike':'hit',
-   attacker,target,battle.clock,{contact:true,power:style==='parry'||style==='special'?1.12:.72});
+   attacker,target,battle.clock,{contact:true,power:heavyGuard?.42:style==='parry'||style==='special'?1.12:.72});
+ target.practiceBlockBeat=heavyGuard&&!isKO?{at:battle.clock}:null;
  if(isKO){
   target.dead=true;target.deathAt=battle.clock;target.fade=1.6;target.windup=0;target.guard=0;
   beginRemoval(target);
@@ -541,7 +542,12 @@ function prepareStrike(u,target){
  if(u.special&&u.side==='ally')u.specialReady=battle.clock+(u.specialCooldown||7);
  playCombatSound(u.special?'dash':u.swings%3===0?'heavy_swing':'swing',u,
   u.special?.84:u.swings%3===0?.65:.53);
- if(u.special){emitVfx('dash',u,target,true);root.ArenaCombatFeel?.event?.(battle,'dash',u,target,battle.clock);}
+ u.practiceHeavyBeat=null;
+ if(u.special){
+  // Keep the existing slow-motion clock/punctuation; only soften the visible startup.
+  emitVfx('dash',u,target,true,{alpha:.36,duration:.25});
+  root.ArenaCombatFeel?.event?.(battle,'dash',u,target,battle.clock,{power:.36});
+ }
  u.windup=u.special?.34:.24;u.windupTotal=u.windup;
  u.target=target;u.swing=u.special?.59:.46;u.swingTotal=u.swing;
  u.cooldown=((u.side==='ally'?.81:.94)+(u.special?.24:0)+Math.random()*.17)*(u.recovery||1)/clamp(mood?.aggression||1,.70,1.6);
@@ -563,16 +569,22 @@ function prepareStrike(u,target){
   }
  }
 }
+function markPracticeHeavy(u,outcome){
+ const rhythm=root.ArenaHeavyRhythm;
+ if(!u.special||u.dead||!rhythm)return;
+ u.practiceHeavyBeat={outcome,at:battle.clock};
+ if(outcome==='miss')emitVfx(rhythm.profile(u.cls).missFx,u,null,false,{alpha:.48,duration:.18});
+}
 function contact(u,target){
  if(u.dead||!target||target.dead||
-  Math.abs(u.x-target.x)>Math.max(CONTACT_REACH,pairBodyGap(u,target)+30))return;
+  Math.abs(u.x-target.x)>Math.max(CONTACT_REACH,pairBodyGap(u,target)+30)){markPracticeHeavy(u,'miss');return;}
  if(target.dodge>0){
-  sparks(target);playCombatSound('dodge',target,.67);return;
+  markPracticeHeavy(u,'miss');sparks(target);playCombatSound('dodge',target,.67);return;
  }
  if(target.guard>0){
   if(target.parry>0){
    // Contact interruption -> one counterstrike. No recursive hit response.
-   u.stun=.52;u.cooldown=Math.max(u.cooldown,.85);
+   markPracticeHeavy(u,'parry');u.stun=.52;u.cooldown=Math.max(u.cooldown,.85);
    target.swing=.32;target.guard=0;target.parry=0;
    emitVfx('parry',target,u,true);
    playCombatSound('parry',target,.98);
@@ -581,9 +593,10 @@ function contact(u,target){
   }
   emitVfx('guard',target,u,false);
   playCombatSound('block',target,.74);
-  deal(u,target,.33*(1-(target.guardEfficiency||0)),'normal');return;
+  markPracticeHeavy(u,'guard');
+  deal(u,target,.33*(1-(target.guardEfficiency||0)),'normal',!!u.special&&!!u.practiceHeavyBeat);return;
  }
- deal(u,target,1,u.special?'special':'normal');
+ markPracticeHeavy(u,'hit');deal(u,target,1,u.special?'special':'normal');
 }
 // Keep ordinary footwork and guard silhouettes on-camera, even after a
 // studio artist increases one gladiator's authoring scale. Dash/strike
@@ -804,10 +817,10 @@ function simulate(dt){
 // Original authored frame geometry is shared with the normal arena duel.
 // Do not fit the alpha/opaque head-height here: padded red-helmet or special
 // frames would be blown up for practice alone.
-function rawSprite(u,kind){
+function rawSprite(u,kind,progress=null){
  if(u.side==='ally'){
   const hero=api()?.state()?.roster?.[u.index];
-  const tick=kind==='death'?deathFrame(u,battle?.clock||0):Math.floor((battle?.clock||0)*10);
+  const tick=kind==='death'?deathFrame(u,battle?.clock||0):kind==='special'&&progress!=null?Math.min(7,Math.floor(progress*8)):Math.floor((battle?.clock||0)*10);
   return api()?.squadSprite?.(hero,kind,tick)||
    api()?.trainingFrame?.(u.index,kind,tick);
  }
@@ -871,7 +884,23 @@ function calibration(unit,frame){
   appearance:appearance||'special',refH:visible?.h||referenceH,
   reference:idle,frameH:referenceH};
 }
-function sprite(unit){return rawSprite(unit,actorPose(unit));}
+function practiceBeatView(unit){
+ const pose=actorPose(unit),rhythm=root.ArenaHeavyRhythm,clock=battle?.clock||0;
+ const age=clock-(unit.practiceHeavyBeat?.at??-Infinity);
+ const blockAge=clock-(unit.practiceBlockBeat?.at??-Infinity);
+ if(rhythm&&pose==='hit'&&blockAge>=0&&blockAge<.19&&unit.guard>0)
+  return {pose:'guard',progress:motionProgress(unit,'guard'),offset:0,block:true};
+ if(!rhythm||pose!=='attack'||!unit.special)return {pose,progress:motionProgress(unit,pose),offset:0,block:false};
+ const style=rhythm.profile(unit.cls);
+ if(unit.windup>0){
+  const u=1-clamp(unit.windup/(unit.windupTotal||.34),0,1),sample=rhythm.aim(u,unit.cls);
+  return {pose:sample.quiet?style.prep:'special',progress:sample.quiet?0:.55*sample.progress,
+   offset:14*sample.progress,block:false};
+ }
+ const settle=clamp(age/.32,0,1),progress=.55+.45*settle;
+ const offset=Number.isFinite(age)?14*(1-settle)+116*rhythm.recovery(unit.cls,unit.practiceHeavyBeat?.outcome,age):0;
+ return {pose:'special',progress,offset,block:false};
+}
 function profilesFoot(unit){
  const p=root.PracticeScaleProfiles;
  return p?.foot?.(p?.look?.(unit,api()?.state()?.roster))||0;
@@ -890,12 +919,12 @@ function drawUnit(unit){
  const hitOffset=root.ArenaMotion?.hitOffset?.(unit,reduced,battle?.fx!==false)||{x:0,y:0};
  // Approved backdrop already has baked floor lighting: NO vector shadow.
  if(unit.dead)ctx.globalAlpha=1;
- const art=sprite(unit);
+ const view=practiceBeatView(unit),art=rawSprite(unit,view.pose,view.progress);
  if(art&&(art.width||art.naturalWidth)){
   const bounds=alphaBounds(art),metric=calibration(unit,art);
   if(bounds?.w&&bounds?.h&&metric){
-   const pose=actorPose(unit),t=visualAction(unit,pose);
-   const motion=root.PracticeVisualProfiles?.sampleMotion?.(t,motionProgress(unit,pose))||{x:0,y:0};
+   const pose=view.pose,t=visualAction(unit,pose);
+   const motion=root.PracticeVisualProfiles?.sampleMotion?.(t,view.progress)||{x:0,y:0};
    const k=metric.pixels*scale*t.scale;
    // One FULL authored frame, one global artist size, one optional action edit.
    // No alpha-crop, class/squad modifier, or automatic per-pose resizing.
@@ -908,7 +937,7 @@ function drawUnit(unit){
    const face=unit.side==='enemy'?-1:1;
    ctx.save();
    if(!unit.dead){
-    ctx.translate(bodyMotion.x+hitOffset.x*scale,bodyMotion.y+hitOffset.y*scale);
+    ctx.translate(bodyMotion.x+(hitOffset.x+(reduced?0:view.offset*face))*scale,bodyMotion.y+hitOffset.y*scale);
     ctx.rotate(bodyMotion.tilt||0);
     ctx.scale(impact.scale||1,impact.scale||1);
    }
@@ -916,7 +945,7 @@ function drawUnit(unit){
    if(face<0)ctx.scale(-1,1);
    const paintActor=alpha=>{ctx.globalAlpha=alpha;ctx.drawImage(art,-pivotX*k,-pivotY*k,
     (art.width||art.naturalWidth)*k,(art.height||art.naturalHeight)*k);};
-   try{paintActor(1);root.ArenaMotion?.drawHitFlash?.(ctx,impact.flash,paintActor);}
+   try{paintActor(1);root.ArenaMotion?.drawHitFlash?.(ctx,impact.flash*(view.block?(root.ArenaHeavyRhythm?.BLOCK_FLASH??.48):1),paintActor);}
    catch(_){}
    ctx.restore();
   }

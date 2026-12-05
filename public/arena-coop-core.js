@@ -200,16 +200,19 @@
     actor.name+(kind==='rescue'?' 동료 구출!':' 매복 준비!'),{victim:foe.id});
   return true;
  }
- function hurt(s,a,b,mult=1,kind='hit',chain=true,initiator){
+ const heavyTag=(attack,outcome)=>attack?{heavy:outcome, ...(attack.beast?{heavyBeast:true}:{})}:undefined;
+ function hurt(s,a,b,mult=1,kind='hit',chain=true,initiator,heavy){
   if(a.dead||b.dead)return 0;
   let target=b,amount=a.atk*CONTACT_RATE*mult*(.87+s.random()*.26)*(1-b.armor);
   // A brief, visible evasion; rooting/stagger prevents dodges and stops chain immunity.
   if(chain&&b.stagger<=0&&b.rooted<=0&&s.time>=b.evadeReady&&b.dodgeChance>0&&s.random()<b.dodgeChance){
    b.evadeReady=s.time+2.4;b.evade=.30;b.dash=.28;shove(s,b,b.x>=a.x?38:-38);
-   emit(s,'dodge',b,a,b.name+' 회피!');return 0;
+   emit(s,'dodge',b,a,b.name+' 회피!',heavyTag(heavy,'miss'));return 0;
   }
   if(chain&&b.stagger<=0&&b.rooted<=0&&b.guardEfficiency>0&&s.random()<b.guardEfficiency){
-   amount*=.55;b.guard=.4;b.blocks++;emit(s,'guard',b,a,b.name+' 방패 방어');
+   amount*=.55;b.guard=.4;b.blocks++;
+   if(heavy)heavy.outcome='guard';
+   emit(s,'guard',b,a,b.name+' 방패 방어',heavyTag(heavy,'guard'));
   }
   if(chain&&b.stagger<=0&&b.rooted<=0&&s.random()<Math.min(.65,b.parry*(b.side==='ally'&&s.formation?.until>s.time?1.38:1))){
    b.guard=.5;b.blocks++;b.counter={target:a.id,due:s.time+.18,expires:s.time+1.7};
@@ -234,7 +237,9 @@
   if(target.protectedUntil>s.time)amount*=.58;
   const damage=Math.min(target.hp,Math.max(1,Matchup?.damage?.(amount,a,target)??Math.round(amount)));
   target.hp-=damage;target.hit=.24;target.lastHitAt=s.time;a.damage+=damage;
-  emit(s,kind,a,target,(kind==='assist'?'협공 ':'')+'−'+damage,initiator?{damage,initiator}:{damage});
+  const event=initiator?{damage,initiator}:{damage};
+  if(heavy)Object.assign(event,heavyTag(heavy,heavy.outcome));
+  emit(s,kind,a,target,(kind==='assist'?'협공 ':'')+'−'+damage,event);
   if(target.hp<=0){
    target.dead=true;target.attack=null;target.counter=null;target.mode='';target.moving=false;target.deathAt=s.time;a.kills++;
    const fromX=target.x;shove(s,target,target.x>=a.x?330:-330);beginFlight(s,target,fromX,'death');
@@ -367,21 +372,23 @@
     if(u.attack.remaining<=0){
      const atk=u.attack;u.attack=null;u.swing=.32;
      const target=s.units.find(v=>v.id===atk.target);
+     // Renderer-only outcome tags on existing contacts; never affect simulation.
+     const heavy=atk.special?{outcome:'hit',beast:!!u.beastType}:null;
      if(target&&!target.dead&&distance(u,target)<205){
       if(atk.special&&u.cls==='retiarius'){
-       hurt(s,u,target,u.sp*.35/u.atk,'net-hit',false);
+       hurt(s,u,target,u.sp*.35/u.atk,'net-hit',false,undefined,heavy);
        if(target.dead)continue;
        target.rooted=1.35;target.exposed=2;target.stagger=.4;
        emit(s,'net',u,target,u.name+' 그물 포획');link(s,u,target,'포획 협공',2);
       }else{
-       const dealt=hurt(s,u,target,atk.special?u.sp*.60/u.atk:1);
+       const dealt=hurt(s,u,target,atk.special?u.sp*.60/u.atk:1,'hit',true,undefined,heavy);
        if(atk.special&&dealt&&!target.dead){
         shove(s,target,u.face*165);target.exposed=1.5;target.stagger=.55;
-        emit(s,'push',u,target,u.name+' 강타 밀어내기');
+        emit(s,'push',u,target,u.name+' 강타 밀어내기',heavyTag(heavy,heavy?.outcome));
         link(s,u,target,'밀려난 적 추격',3);
        }
       }
-     }else emit(s,'miss',u,target,'빗나감');
+     }else emit(s,'miss',u,target,'빗나감',heavyTag(heavy,'miss'));
     }
     continue;
    }
