@@ -70,7 +70,12 @@ function rearCourtBoundary(){
  const midpoint=(left.x+right.x)/2;
  const enemy=battle?.enemies?.find(u=>!u.dead&&!u.retiring&&u.seat===3&&u.entry<=0);
  const ally=battle?.heroes?.find(u=>!u.dead&&!u.retiring&&u.seat===2);
- const width=enemy&&ally?pairBodyGap(enemy,ally)+22:REAR_COURT_ART_GAP;
+ // No actor, no corridor: the old fallback kept pushing the right ally
+ // into a reserved gap for a defeated or still-arriving left rival.
+ // The allied-column limit moved the ally back each tick, stranding its
+ // live opponent outside attack range even with a single duel remaining.
+ if(!enemy||!ally)return null;
+ const width=pairBodyGap(enemy,ally)+22;
  return {leftMax:midpoint-width/2,rightMin:midpoint+width/2};
 }
 // Reference on-screen size of the same gladiator in standard duels (348 * .82)
