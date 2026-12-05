@@ -2003,7 +2003,7 @@ function emitAttackFx(attacker,victim,special=false,guarded=false,ko=false,varia
  const fxOwner=guarded?victim:attacker;
  addFx(frame,fxOwner.x+offsetX,FLOOR-FIGHTER_DRAW_SIZE*.53+offsetY,{
   art,w,h,flip:guarded?victim.face<0:flip,alpha,duration,
-  sequence:dash?'dash':guarded?'guard':duelBeat==='miss'?'slash':special?'special':null,
+  sequence:dash?'dash':guarded?'guard':duelBeat==='miss'?duelHeavyStyle(attacker.cls).missFx:special?'special':null,
   owner:fxOwner,offsetX,offsetY,rotation,atlas,track:'body',
   delay:duelBeat==='miss'?.12:duelBeat==='guard'?.11:guarded||dash?0:special?.09:0
  });
@@ -2153,23 +2153,29 @@ function launchCombatRecoil(target,dir,distance,kind){
   amp:kind==='parry'?15:20,dir:side};
  return target.specialRecoil;
 }
-// Murmillo's stock duel special: presentation only. Its lunge timer is
-// already on the real-time render clock and does not drive contact or damage.
+// Distinct approved prep and follow-through per fighting style. The clock
+// drives painted poses only; attack resolution still reads the original move.
+const DUEL_HEAVY_STYLE=Object.freeze({
+ murmillo:Object.freeze({prep:'guard',ready:.065,missReady:.090,missFx:'slash',rebound:.13,follow:.065}),
+ thraex:Object.freeze({prep:'idle',ready:.055,missReady:.080,missFx:'sweep',rebound:.12,follow:.074}),
+ retiarius:Object.freeze({prep:'guard',ready:.080,missReady:.105,missFx:'thrust',rebound:.11,follow:.061})
+});
+const duelHeavyStyle=cls=>DUEL_HEAVY_STYLE[cls]||DUEL_HEAVY_STYLE.murmillo;
 function duelHeavyBeat(lunge){
  if(!lunge?.duelBeat)return null;
  const elapsed=Math.max(0,lunge.total-lunge.t),end=lunge.travel;
- const outcome=lunge.duelBeat,ready=outcome==='miss'?.09:.065;
+ const outcome=lunge.duelBeat,style=lunge.beatStyle||duelHeavyStyle(),ready=outcome==='miss'?style.missReady:style.ready;
  const u=clamp((elapsed-ready)/(end-ready),0,1);
  const smooth=v=>v*v*(3-2*v);
  let progress=smooth(u);
  if(outcome==='guard'&&elapsed>=end){
   const settle=clamp((elapsed-end)/.23,0,1);
-  progress-=.13*Math.pow(Math.sin(Math.PI*settle),1.25);
+  progress-=style.rebound*Math.pow(Math.sin(Math.PI*settle),1.25);
  }else if(outcome==='miss'&&elapsed>=end){
   const out=clamp((elapsed-end)/.07,0,1),back=clamp((elapsed-end-.17)/.15,0,1);
-  progress+=.065*smooth(out)*(1-smooth(back));
+  progress+=style.follow*smooth(out)*(1-smooth(back));
  }
- return {elapsed,ready,progress,quiet:elapsed<ready,echoes:elapsed>=ready+.025&&elapsed<end+.08&&outcome!=='guard'};
+ return {elapsed,ready,prep:style.prep,progress,quiet:elapsed<ready,echoes:elapsed>=ready+.025&&elapsed<end+.08&&outcome!=='guard'};
 }
 function crowdEvent(kind){if(S.careerMatch&&S.crowd)ArenaCrowd.record(S.crowd,kind,clock);}
 function attack(f,victim,special=false,dashImpact=false){
@@ -2195,8 +2201,10 @@ function attack(f,victim,special=false,dashImpact=false){
    const lunge={fromX,toX:f.x,t:special?.82:.58,
     total:special?.82:.58,travel:special?.19:.14};
    if(special){
-    if(f.cls==='murmillo'&&!f.beastType&&!victim.beastType&&!f.registeredAppearance&&!f.motionVariant&&!f.championVariant)
+    if(!f.beastType&&!victim.beastType){
      lunge.duelBeat='miss'; // upgraded below only on actual contact
+     lunge.beatStyle=duelHeavyStyle(f.cls);
+    }
     f.specialLunge=lunge;f.attackLunge=null;
    }
    else{f.attackLunge=lunge;f.specialLunge=null;}
@@ -2359,16 +2367,19 @@ function attack(f,victim,special=false,dashImpact=false){
   });
  }else if(!f.enemy)say('GUARDED',.42);}
  else{victim.stagger=dashImpact?.78:special?.48:.24;setAction(victim,'hit',dashImpact?.67:.31);}
- if(special&&!f.beastType&&f.cls==='retiarius'){victim.net=.95;victim.stagger=Math.max(victim.stagger,.85);say('NET TRAP!');}
+ const blockNotice=f.specialLunge?.duelBeat&&wasGuarding?(victim.guard?'GUARDED':'GUARD BREAK!'):'';
+ if(special&&!f.beastType&&f.cls==='retiarius'){
+  victim.net=.95;victim.stagger=Math.max(victim.stagger,.85);
+  say(blockNotice?blockNotice+' · NET TRAP!':'NET TRAP!');
+ }
  if(special&&!f.beastType&&f.cls==='murmillo'){
   victim.st=clamp(victim.st-21,0,100);
-  if(!f.specialLunge?.duelBeat||!wasGuarding)say('SCUTUM IMPACT!');
-  else say(victim.guard?'GUARDED':'GUARD BREAK!',.65);
+  say(blockNotice||'SCUTUM IMPACT!',blockNotice?.65:undefined);
  }
  if(special&&!f.beastType&&f.cls==='thraex'){
   victim.bleedT=Math.max(victim.bleedT||0,2.6);
   victim.bleedDPS=window.ArenaMatchup?.damage?.(ArenaBalance.combatDamage(Math.max(2,Math.round(f.cfg.atk*.18))),f,victim)??ArenaBalance.combatDamage(Math.max(2,Math.round(f.cfg.atk*.18)));
-  say('SICA · BLEED!');
+  say(blockNotice?blockNotice+' · SICA · BLEED!':'SICA · BLEED!');
  }
  const guarded=wasGuarding;
  if(special&&!dashImpact&&f.specialLunge?.duelBeat)f.specialLunge.duelBeat=guarded?'guard':'hit';
@@ -2577,7 +2588,8 @@ function choosePose(f){
  if(f.parryTriumphT>.19&&!['attack','special','comboDash'].includes(f.action))return 'guard';
  if(f.parryChase?.elapsed<f.parryChase?.travel)return 'walk';
  if(f.actionT>0){
-  if(f.action==='special'&&duelHeavyBeat(f.specialLunge)?.quiet)return 'guard';
+  const heavy=f.action==='special'?duelHeavyBeat(f.specialLunge):null;
+  if(heavy?.quiet)return heavy.prep;
   const t=clamp(1-f.actionT/Math.max(.01,f.actionDuration),0,1);
   if(f.beastType&&f.action==='attack')return 'attack';
   if(f.action==='attack'){
@@ -3200,6 +3212,11 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
  const pose=safeFighterPose(f,choosePose(f)),frame=FRAMES[pose]??0;
  const heavyBeat=S.phase==='fight'&&!f.dead&&f.action==='special'&&f.actionT>0?
   duelHeavyBeat(f.specialLunge):null;
+ // Animated/custom art samples fighter.action internally. Give it a transient
+ // render view so it uses its own approved prep art without mutating the actor.
+ const animatedBeat=heavyBeat&&(f.registeredAppearance||f.championVariant||f.motionVariant===ANIMATED_MURMILLO_VARIANT);
+ const renderFighter=animatedBeat?{...f,action:heavyBeat.quiet?pose:f.action,
+  actionT:heavyBeat.quiet?f.actionT:Math.min(f.actionDuration,f.actionT*f.actionDuration/Math.max(.01,f.actionDuration-heavyBeat.ready))}:f;
  const baseAction={net:'special',defeat:'death'}[pose]||pose;
  // The studio owns independent slash/sweep/thrust settings; when unset each
  // inherits its common attack transform rather than a scene-coded position.
@@ -3282,7 +3299,7 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
    fighter:f,pose,clock,x,y,w:width,h:height,flip:f.face>0,alpha
   });
   if(!animal&&
-   !drawGrowthPose(f,pose,x,y,width,height,f.face<0,alpha))
+   !drawGrowthPose(renderFighter,pose,x,y,width,height,f.face<0,alpha))
     renderClassic(alpha,x,y);
   if(!f.beastType)ctx.restore();
  };
