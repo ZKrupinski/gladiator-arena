@@ -1985,7 +1985,9 @@ function emitAttackFx(attacker,victim,special=false,guarded=false,ko=false,varia
  let art='special_aura',w=715,h=715,duration=.43,alpha=.85;
  let offsetX=dir*42,offsetY=-12,rotation=0,frame=3;
  if(guarded){art=null;w=510;h=510;offsetX=victim.face*55;offsetY=-6;alpha=.91;duration=.32;frame=7;}
- if(special){art=null;w=660;h=660;offsetX=dir*74;offsetY=-18;duration=.61;alpha=.89;frame=3;}
+ const duelBeat=special&&!ko&&!dash?attacker.specialLunge?.duelBeat:null;
+ if(special&&!(duelBeat&&guarded)){art=null;w=660;h=660;offsetX=dir*74;offsetY=-18;duration=.61;alpha=.89;frame=3;}
+ if(duelBeat==='miss'){w=445;h=445;duration=.18;alpha=.48;offsetX=dir*88;}
  if(dash){art=null;w=1450;h=735;offsetX=dir*175;offsetY=-18;duration=.69;alpha=1;frame=4;}
  if(ko){
   // The finishing impact belongs to the DEFEATED fighter, never the victor.
@@ -2001,9 +2003,9 @@ function emitAttackFx(attacker,victim,special=false,guarded=false,ko=false,varia
  const fxOwner=guarded?victim:attacker;
  addFx(frame,fxOwner.x+offsetX,FLOOR-FIGHTER_DRAW_SIZE*.53+offsetY,{
   art,w,h,flip:guarded?victim.face<0:flip,alpha,duration,
-  sequence:dash?'dash':guarded?'guard':special?'special':null,
+  sequence:dash?'dash':guarded?'guard':duelBeat==='miss'?'slash':special?'special':null,
   owner:fxOwner,offsetX,offsetY,rotation,atlas,track:'body',
-  delay:guarded||dash?0:special?.09:0
+  delay:duelBeat==='miss'?.12:duelBeat==='guard'?.11:guarded||dash?0:special?.09:0
  });
  // The horizontal dash artwork contains its own terminal flare.
  // Do not overlay a circular parry or guard burst onto the rushed target.
@@ -2151,6 +2153,24 @@ function launchCombatRecoil(target,dir,distance,kind){
   amp:kind==='parry'?15:20,dir:side};
  return target.specialRecoil;
 }
+// Murmillo's stock duel special: presentation only. Its lunge timer is
+// already on the real-time render clock and does not drive contact or damage.
+function duelHeavyBeat(lunge){
+ if(!lunge?.duelBeat)return null;
+ const elapsed=Math.max(0,lunge.total-lunge.t),end=lunge.travel;
+ const outcome=lunge.duelBeat,ready=outcome==='miss'?.09:.065;
+ const u=clamp((elapsed-ready)/(end-ready),0,1);
+ const smooth=v=>v*v*(3-2*v);
+ let progress=smooth(u);
+ if(outcome==='guard'&&elapsed>=end){
+  const settle=clamp((elapsed-end)/.23,0,1);
+  progress-=.13*Math.pow(Math.sin(Math.PI*settle),1.25);
+ }else if(outcome==='miss'&&elapsed>=end){
+  const out=clamp((elapsed-end)/.07,0,1),back=clamp((elapsed-end-.17)/.15,0,1);
+  progress+=.065*smooth(out)*(1-smooth(back));
+ }
+ return {elapsed,ready,progress,quiet:elapsed<ready,echoes:elapsed>=ready+.025&&elapsed<end+.08&&outcome!=='guard'};
+}
 function crowdEvent(kind){if(S.careerMatch&&S.crowd)ArenaCrowd.record(S.crowd,kind,clock);}
 function attack(f,victim,special=false,dashImpact=false){
  if(!f||!victim||S.phase!=='fight'||f.dead||victim.dead||f.stagger>0)return;
@@ -2174,7 +2194,11 @@ function attack(f,victim,special=false,dashImpact=false){
    f.x=clamp(f.x+f.face*step,105,1175);
    const lunge={fromX,toX:f.x,t:special?.82:.58,
     total:special?.82:.58,travel:special?.19:.14};
-   if(special){f.specialLunge=lunge;f.attackLunge=null;}
+   if(special){
+    if(f.cls==='murmillo'&&!f.beastType&&!victim.beastType&&!f.registeredAppearance&&!f.motionVariant&&!f.championVariant)
+     lunge.duelBeat='miss'; // upgraded below only on actual contact
+    f.specialLunge=lunge;f.attackLunge=null;
+   }
    else{f.attackLunge=lunge;f.specialLunge=null;}
    setAction(f,special?'special':'attack',special?.77:.42);
    if(special&&!f.beastType&&S.fx){
@@ -2183,7 +2207,7 @@ function attack(f,victim,special=false,dashImpact=false){
     addFx(3,f.x+f.face*7,FLOOR-FIGHTER_DRAW_SIZE*.53-23,{
      sequence:'special',w:630,h:630,flip:f.face<0,
      owner:f,offsetX:f.face*7,offsetY:-23,track:'body',
-     layer:'back',duration:.64,alpha:.82
+     layer:'back',duration:lunge.duelBeat?.26:.64,alpha:lunge.duelBeat?.39:.82
     });
    }
    fxSound(special?'heavy_swing':'swing');
@@ -2336,13 +2360,18 @@ function attack(f,victim,special=false,dashImpact=false){
  }else if(!f.enemy)say('GUARDED',.42);}
  else{victim.stagger=dashImpact?.78:special?.48:.24;setAction(victim,'hit',dashImpact?.67:.31);}
  if(special&&!f.beastType&&f.cls==='retiarius'){victim.net=.95;victim.stagger=Math.max(victim.stagger,.85);say('NET TRAP!');}
- if(special&&!f.beastType&&f.cls==='murmillo'){victim.st=clamp(victim.st-21,0,100);say('SCUTUM IMPACT!');}
+ if(special&&!f.beastType&&f.cls==='murmillo'){
+  victim.st=clamp(victim.st-21,0,100);
+  if(!f.specialLunge?.duelBeat||!wasGuarding)say('SCUTUM IMPACT!');
+  else say(victim.guard?'GUARDED':'GUARD BREAK!',.65);
+ }
  if(special&&!f.beastType&&f.cls==='thraex'){
   victim.bleedT=Math.max(victim.bleedT||0,2.6);
   victim.bleedDPS=window.ArenaMatchup?.damage?.(ArenaBalance.combatDamage(Math.max(2,Math.round(f.cfg.atk*.18))),f,victim)??ArenaBalance.combatDamage(Math.max(2,Math.round(f.cfg.atk*.18)));
   say('SICA · BLEED!');
  }
  const guarded=wasGuarding;
+ if(special&&!dashImpact&&f.specialLunge?.duelBeat)f.specialLunge.duelBeat=guarded?'guard':'hit';
  if(!f.enemy&&S.autoPlaying)dmg*=.88; // Manual timing is rewarded over unattended play.
  if(S.careerMatch){
   // Shields and endurance mitigate hits without a permanent invulnerability.
@@ -2379,6 +2408,7 @@ function attack(f,victim,special=false,dashImpact=false){
  window.ArenaMotion?.pulse?.(victim,collisionStyle,'target',f.face);
  // Both gladiators and EVERY beast receive identical flash + elastic hit scale.
  window.ArenaMotion?.impact?.(victim,collisionStyle);
+ if(f.specialLunge?.duelBeat==='guard'&&special&&guarded&&victim.hitVisual)victim.hitVisual.duelBlockBeat=true;
  window.ArenaMotion?.shake?.(S,collisionStyle,f.face);
  if(!dashImpact){
   // Ordinary and special lunges remain 85/150px in world space:
@@ -2411,8 +2441,9 @@ function attack(f,victim,special=false,dashImpact=false){
   say('4 HIT · RUSH BREAK!',1.55);
  }else{
   victim.x=clamp(victim.x+f.face*(special?0:guarded?62:85),125,1165);
-  S.shake=Math.max(S.shake,special?62:12);
-  S.flash=Math.max(S.flash,special?.43:.16);
+  const quietHeavyGuard=special&&guarded&&f.specialLunge?.duelBeat==='guard';
+  S.shake=Math.max(S.shake,quietHeavyGuard?14:special?62:12);
+  S.flash=Math.max(S.flash,quietHeavyGuard?.13:special?.43:.16);
  }
  emitAttackFx(f,victim,special,guarded,false,f.attackVariant,dashImpact);
  if(special&&!dashImpact&&!guarded){
@@ -2546,6 +2577,7 @@ function choosePose(f){
  if(f.parryTriumphT>.19&&!['attack','special','comboDash'].includes(f.action))return 'guard';
  if(f.parryChase?.elapsed<f.parryChase?.travel)return 'walk';
  if(f.actionT>0){
+  if(f.action==='special'&&duelHeavyBeat(f.specialLunge)?.quiet)return 'guard';
   const t=clamp(1-f.actionT/Math.max(.01,f.actionDuration),0,1);
   if(f.beastType&&f.action==='attack')return 'attack';
   if(f.action==='attack'){
@@ -3166,6 +3198,8 @@ function duelMotionProgress(f,action){
 }
 function drawFighter(f){if(!f||f.removedFromArena)return;
  const pose=safeFighterPose(f,choosePose(f)),frame=FRAMES[pose]??0;
+ const heavyBeat=S.phase==='fight'&&!f.dead&&f.action==='special'&&f.actionT>0?
+  duelHeavyBeat(f.specialLunge):null;
  const baseAction={net:'special',defeat:'death'}[pose]||pose;
  // The studio owns independent slash/sweep/thrust settings; when unset each
  // inherits its common attack transform rather than a scene-coded position.
@@ -3199,7 +3233,8 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
    const elapsed=trail.total-trail.t;
    const u=clamp(elapsed/(trail.travel||.15),0,1);
    const smooth=u*u*(3-2*u);
-   drawX+=(trail.fromX-trail.toX)*(1-smooth);
+   const progress=trail===f.specialLunge&&heavyBeat?heavyBeat.progress:smooth;
+   drawX+=(trail.fromX-trail.toX)*(1-progress);
   }
  }
  // Keep impact flashing but never enlarge/squash the character at hit time.
@@ -3294,12 +3329,12 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
    // Keep original sprite feet, equipment, head size, and beast silhouette.
    const fade=.26+.74*clamp(g.t/(strong?.75:.50),0,1);
    const gap=g.toX-g.fromX;
-   const echoes=strong
+   const echoes=g.duelBeat?(heavyBeat?.echoes?[[.34,.13],[.72,.25]]:[]):strong
     ?[[0,.09],[.20,.18],[.40,.30],[.60,.46],[.80,.61],[.94,.74]]
     :[[0,.10],[.25,.22],[.50,.38],[.75,.54],[.91,.67]];
    for(const [t,a] of echoes){
     ctx.save();ctx.filter='brightness(1.36) saturate(1.26)';
-    renderActor(a*fade,g.fromX+gap*t-width/2,drawY+1);
+    renderActor(a*fade,g.fromX+gap*t*(heavyBeat?.progress??1)-width/2,drawY+1);
     ctx.restore();
    }
   }
@@ -3308,7 +3343,7 @@ function drawFighter(f){if(!f||f.removedFromArena)return;
  // A brief white silhouette on the HIT actor only (never every sprite or HUD).
  // Canvas filter operates on original per-pixel alpha, so cutout edges remain
  // transparent; all classes and beast atlases use the same render path.
- window.ArenaMotion?.drawHitFlash?.(ctx,impactVisual.flash,renderActor);
+ window.ArenaMotion?.drawHitFlash?.(ctx,impactVisual.flash*(f.hitVisual?.duelBlockBeat?.48:1),renderActor);
  ctx.restore();
  ctx.globalAlpha=1;
  // Both factions use the real head/foot camera projection, without

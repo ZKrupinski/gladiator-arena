@@ -21,6 +21,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  await page.waitForFunction(()=>window.__arenaQA&&window.__hitPracticeQA&&window.ArenaMotion?.drawHitFlash,null,{timeout:60000});
  await page.evaluate(()=>window.ArenaBeasts.ensure('lion'));
  await page.waitForFunction(()=>!!window.ArenaBeasts.portrait('lion'),null,{timeout:60000});
+ // The co-op canvas uses a separate growth atlas; wait for its real idle sprite.
+ await page.waitForFunction(()=>!!window.LudusBridge?.practiceEnemySprite?.('murmillo_a_L1','idle')?.height,null,{timeout:60000});
  await page.evaluate(()=>{window.requestAnimationFrame=()=>0;});
  await page.waitForTimeout(100);
  const result=await page.evaluate(()=>{
@@ -65,7 +67,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   window.ArenaCoop.open(team,team,{seed:21});
   const C=window.__hitCoopQA;C.state.paused=true;C.state.sim.paused=true;
   const u=C.state.sim.units.find(u=>u.side==='enemy');u.x=640;u.y=600;
-  const cc=document.querySelector('.arena-coop canvas').getContext('2d');
+  const cc=document.querySelector('.arena-coop canvas.coop-stage').getContext('2d');
   const coop=inspect(()=>C.drawUnit(u),cc,u);
   return {duel,beast,actualHit,practice,practiceHit,coop};
  });
