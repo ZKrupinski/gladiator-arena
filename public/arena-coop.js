@@ -1,6 +1,7 @@
 (function(root){
  'use strict';
  const C=root.ArenaCoopCore,escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const commandSeconds=(until,now)=>Math.ceil(Math.max(0,until-now-1e-9));
  let current=null;
  // A painted death animation plays once and holds its final frame.
  // Eight-frame champion art runs at 10 FPS; other atlases expose their fixed
@@ -27,7 +28,7 @@
    root.ChampionMurmillo.frame('death',0);
   host.className='arena-coop';host.setAttribute('aria-label','5vs5 실시간 협동전투');
   const previousFocus=document.activeElement,oldOverflow=document.body.style.overflow;
-  const state={sim,host,frame:0,last:0,eventId:0,fx:[],paused:false,settled:false,selected:null,flash:0,nextCinematicAt:0,cinematic:null,focusFrame:null, director:root.ArenaCoopCamera?.create?.()||null,lens:{zoom:1,x:640,y:360}};current=state;
+  const state={sim,host,frame:0,last:0,eventId:0,fx:[],paused:false,settled:false,flash:0,nextCinematicAt:0,cinematic:null,focusFrame:null, director:root.ArenaCoopCamera?.create?.()||null,lens:{zoom:1,x:640,y:360}};current=state;
   host.innerHTML='<div class="coop-hud"><header class="coop-header"><h1>5:5 <span>협동전투</span></h1><div class="coop-clock" aria-label="남은 시간">2:00</div><div class="coop-header-actions"><button data-pause type="button">일시정지</button><button data-exit type="button">철수</button></div></header>'+
    '<div class="coop-scoreboard" aria-label="전투중 아군·적군을 지정하는 썸네일 전술 패널"><div class="coop-team coop-allies" role="group" aria-label="아군 썸네일 · 누르면 즉시 엄호"></div><div class="coop-versus" aria-hidden="true">VS</div><div class="coop-team coop-enemies" role="group" aria-label="적군 썸네일 · 누르면 즉시 집중공격"></div></div>'+
    '<div class="coop-tactics"><div class="coop-orders" role="group" aria-label="전원 전술"><button data-formation type="button" title="아군 전체 피해 감소 · 패링 강화">방어진형 <small class="coop-order-state" aria-label="방어진형 상태"></small></button><button data-flank type="button" title="아군 전체 4.5초 돌진">양익 돌파 <small class="coop-order-state" aria-label="양익 돌파 상태"></small></button><button data-rally type="button" title="연계 60 소모 · 전원 협공">연계 총공세</button><div class="coop-gauge"><label for="coop-team-meter">연계 <b data-meter>25 / 100</b></label><progress id="coop-team-meter" max="100" value="25"></progress></div></div>'+
@@ -113,12 +114,11 @@
   host.addEventListener('click',e=>{
    const unit=e.target.closest('[data-unit]');
    if(unit&&!sim.result){const u=sim.units.find(v=>v.id===unit.dataset.unit);if(!u||u.dead)return;
-    state.selected=u.id;state.pickedUntil=sim.time+2.8;
     const action=u.side==='ally'?'cover':'focus',ready=u.side==='ally'?sim.coverReady:sim.focusReady;
     if(C.command(sim,action,u.id)){
      tell((u.side==='ally'?'아군 엄호 지정 · ':'집중 공격 지정 · ')+u.name+(u.side==='ally'?' (7초)':' (6초)'));
      sound(u.side==='ally'?'guard':'parry');
-    }else tell(state.paused?'일시정지 중 · 전투 재개 후 지정 가능':u.name+' 지정됨 · 전술 재사용 '+Math.ceil(Math.max(0,ready-sim.time))+'초 남음');
+    }else tell(state.paused?'일시정지 중 · 전투 재개 후 지정 가능':'전술 재사용 '+commandSeconds(ready,sim.time)+'초 남음');
    }
   });
   $('[data-formation]').onclick=()=>{if(C.command(sim,'formation')){tell('방어진형! 전체 아군 방어 및 패링 강화 · 5초');sound('guard');}else tell('방어진형 재사용 대기 중');};
@@ -299,14 +299,13 @@
    for(const u of sim.units){
     const b=$('[data-unit="'+u.id+'"]');if(!b)continue;
     const ally=u.side==='ally';
-    const active=ally?sim.cover?.id===u.id&&sim.cover.until>sim.time:
-     sim.focus?.id===u.id&&sim.focus.until>sim.time;
+    const active=!u.dead&&(ally?sim.cover?.id===u.id&&sim.cover.until>sim.time:
+     sim.focus?.id===u.id&&sim.focus.until>sim.time);
     const until=ally?sim.cover?.until:sim.focus?.until;
-    const remaining=Math.max(0,Math.ceil((until||0)-sim.time));
-    const cooldown=Math.max(0,Math.ceil((ally?sim.coverReady:sim.focusReady)-sim.time));
-    const selected=state.selected===u.id&&state.pickedUntil>sim.time||active;
-    b.disabled=u.dead||!!sim.result;b.setAttribute('aria-pressed',String(!!selected));
-    b.classList.toggle('is-selected',!!selected);
+    const remaining=commandSeconds(until||0,sim.time);
+    const cooldown=commandSeconds(ally?sim.coverReady:sim.focusReady,sim.time);
+    b.disabled=u.dead||!!sim.result;b.setAttribute('aria-pressed',String(!!active));
+    b.classList.toggle('is-selected',!!active);
     b.classList.toggle('is-active-command',!!active);
     b.classList.toggle('is-dead',u.dead);
     b.querySelector('progress').value=u.hp;
@@ -327,7 +326,7 @@
     button.querySelector('.coop-order-state').textContent=active?active+'초':wait?wait+'초':'';
    }
    $('[data-rally]').disabled=!!sim.result||state.paused||sim.meter<60;
-   $('.coop-enemies').setAttribute('aria-label','적군 · 집중 공격 재사용 '+Math.max(0,Math.ceil(sim.focusReady-sim.time))+'초');
+   $('.coop-enemies').setAttribute('aria-label','적군 · 집중 공격 재사용 '+commandSeconds(sim.focusReady,sim.time)+'초');
    if(state.calloutUntil<sim.time)$('.coop-callout').textContent='';
   }
   function loop(now){

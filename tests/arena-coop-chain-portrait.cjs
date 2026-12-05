@@ -104,6 +104,25 @@ async function run(){
    assert(layout.scoreboard.bottom<=layout.tactics.y);
    if(process.env.COOP_QA_SHOTS)await page.screenshot({path:process.env.COOP_QA_SHOTS+'/'+width+'x'+height+'.png'});
   }
+  // A rejected tap cannot select a second portrait in the same team.
+  const portrait=id=>page.locator('[data-unit="'+id+'"]');
+  const selected=group=>page.locator(group+' [data-unit].is-selected').evaluateAll(els=>els.map(el=>el.dataset.unit));
+  for(const [side,group,mode,cooldown] of [['enemy','.coop-enemies','focus',10],['ally','.coop-allies','cover',15]]){
+   const idA=side+'0',idB=side+'1';
+   await portrait(idA).click();
+   await page.waitForFunction(id=>document.querySelector('[data-unit="'+id+'"]').getAttribute('aria-pressed')==='true',idA);
+   await portrait(idB).click();
+   assert.match(await page.locator('.coop-callout').textContent(),new RegExp('^전술 재사용 '+cooldown+'초 남음$'));
+   await page.waitForTimeout(150);
+   assert.deepEqual(await selected(group),[idA],'the accepted target keeps the only outline');
+   assert.equal(await portrait(idB).getAttribute('aria-pressed'),'false');
+   assert.equal(await page.evaluate(mode=>testMatch[mode].id,mode),idA,'sim target stays unchanged');
+   await page.evaluate(cooldown=>{testMatch.time+=cooldown+.1;},cooldown);
+   await portrait(idB).click();
+   await page.waitForFunction(id=>document.querySelector('[data-unit="'+id+'"]').getAttribute('aria-pressed')==='true',idB);
+   assert.deepEqual(await selected(group),[idB],'new accepted target moves the outline');
+   assert.equal(await page.evaluate(mode=>testMatch[mode].id,mode),idB);
+  }
   await page.locator('[data-pause]').click();
   assert(await page.locator('.coop-pause-layer').isVisible());
   await page.locator('[data-resume]').click();
@@ -113,7 +132,7 @@ async function run(){
   await page.locator('[data-stay]').click();
   assert(!await page.locator('.coop-modal').isVisible());
   assert.deepEqual(errors,[]);
-  console.log('PASS: mobile entrypoint, real parry/assist, ordered ally-only cue, no early or expired highlight, no rally/enemy false positive, and fullframe HUD / pause / retreat checks at four aspect ratios');
+  console.log('PASS: mobile entrypoint, real parry/assist, ordered ally-only cue, no early or expired highlight, no rally/enemy false positive, fullframe HUD at four aspect ratios, rejected focus / cover targets, pause and retreat');
  }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.kill());
